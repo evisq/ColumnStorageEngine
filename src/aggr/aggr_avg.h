@@ -20,9 +20,7 @@ public:
         ++count_;
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrAvg<T>>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrAvg<T>>(); }
 
     ColPtr Result() override {
         if (!count_) {

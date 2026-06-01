@@ -7,10 +7,7 @@
 
 class ScanOp : public Op {
 public:
-    ScanOp(const std::string& isq_path, std::vector<ui64>&& indices)
-        : reader_(isq_path, std::move(indices)) {}
-
-    explicit ScanOp(const std::string& isq_path) : reader_(isq_path) {}
+    explicit ScanOp(IsqReader&& reader) : reader_(std::move(reader)) {}
 
     bool HasNext() override { return reader_.HasNext(); }
 

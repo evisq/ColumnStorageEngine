@@ -12,9 +12,7 @@ public:
 
     void UpdateRow(ColPtr, ui64) override { ++count_; }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrCount>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrCount>(); }
 
     ColPtr Result() override {
         return std::make_shared<Column<i64>>(

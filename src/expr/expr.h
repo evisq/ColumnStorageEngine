@@ -119,6 +119,8 @@ public:
 
     ColPtr Eval(const Batch& batch) const override {
         ColPtr col = col_expr_->Eval(batch);
+        ASSERT_WITH_MESSAGE(col->GetType() == ColType::kString,
+                            "Length expects a string column");
         const ColumnString* col_str =
             static_cast<const ColumnString*>(col.get());
         std::vector<i64> result(batch.CntRows());

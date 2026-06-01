@@ -10,7 +10,7 @@
 
 class GlobalAggrOp : public Op {
 public:
-    GlobalAggrOp(OpPtr op, std::vector<std::shared_ptr<Aggr>>&& aggrs,
+    GlobalAggrOp(OpPtr op, std::vector<AggrPtr>&& aggrs,
                  std::vector<ExprPtr>&& agg_exprs)
         : op_(std::move(op)),
           aggrs_(std::move(aggrs)),
@@ -30,7 +30,7 @@ public:
 
         std::vector<ColPtr> cols;
         cols.reserve(aggrs_.size());
-        for (std::shared_ptr<Aggr>& aggr : aggrs_) {
+        for (AggrPtr& aggr : aggrs_) {
             cols.push_back(aggr->Result());
         }
         return Batch(std::move(cols), 1);
@@ -38,7 +38,7 @@ public:
 
 private:
     OpPtr op_;
-    std::vector<std::shared_ptr<Aggr>> aggrs_;
+    std::vector<AggrPtr> aggrs_;
     std::vector<ExprPtr> agg_exprs_;
     bool done_ = false;
 };

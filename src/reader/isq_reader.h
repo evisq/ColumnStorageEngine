@@ -48,45 +48,6 @@ public:
         }
     }
 
-    IsqReader(std::string_view path, std::vector<ui64> indices) {
-        file_ = std::ifstream(std::string(path), std::ios::binary);
-        ASSERT_WITH_MESSAGE(file_.is_open(),
-                            "ISQ file is not opening: " + std::string(path));
-        file_.seekg(-8, std::ios::end);
-        ui64 data_pos = Get<ui64>(file_);
-        file_.seekg(data_pos);
-
-        ui64 batch_cnt = Get<ui64>(file_);
-        cnt_cols_ = Get<ui64>(file_);
-        batch_size_ = Get<ui64>(file_);
-
-        batch_idx_offsets_.resize(batch_cnt);
-        for (ui64 i = 0; i < batch_cnt; ++i) {
-            batch_idx_offsets_[i] = Get<ui64>(file_);
-        }
-        col_inds_ = indices;
-
-        scheme_.resize(indices.size());
-        ui64 pos = static_cast<ui64>(file_.tellg());
-        for (ui64 i = 0; i < indices.size(); ++i) {
-            file_.seekg(pos + indices[i]);
-            scheme_[i].type = Get<ColType>(file_);
-        }
-        file_.seekg(pos + cnt_cols_);
-
-        std::vector<ui64> offset(cnt_cols_ + 1);
-        for (ui64 i = 0; i < cnt_cols_ + 1; ++i) {
-            offset[i] = Get<ui64>(file_);
-        }
-        pos = static_cast<ui64>(file_.tellg());
-        for (ui64 i = 0; i < indices.size(); ++i) {
-            const size_t str_size = offset[indices[i] + 1] - offset[indices[i]];
-            file_.seekg(pos + offset[indices[i]]);
-            scheme_[i].name.resize(str_size);
-            file_.read(scheme_[i].name.data(), str_size);
-        }
-    }
-
     ~IsqReader() = default;
     IsqReader(const IsqReader&) = delete;
     IsqReader(IsqReader&&) = default;
@@ -118,6 +79,18 @@ public:
     }
 
     void Reset() { batch_id_ = 0; }
+
+    void SelectColumns(std::vector<ui64> indices) {
+        std::vector<ColScheme> scheme;
+        scheme.reserve(indices.size());
+        for (ui64 index : indices) {
+            ASSERT_WITH_MESSAGE(index < scheme_.size(),
+                                "Column index is outside the scheme");
+            scheme.push_back(scheme_[index]);
+        }
+        col_inds_ = std::move(indices);
+        scheme_ = std::move(scheme);
+    }
 
     const std::vector<ColScheme>& GetScheme() const { return scheme_; }
 

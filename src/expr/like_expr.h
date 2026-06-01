@@ -16,6 +16,8 @@ public:
 
     ColPtr Eval(const Batch& batch) const override {
         ColPtr col = col_expr_->Eval(batch);
+        ASSERT_WITH_MESSAGE(col->GetType() == ColType::kString,
+                            "LIKE expects a string column");
         const ColumnString* col_str =
             static_cast<const ColumnString*>(col.get());
         std::vector<ui8> result(batch.CntRows());

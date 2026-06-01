@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstring>
+#include <type_traits>
 
 #include "column/column.h"
 #include "util/assert.h"
+#include "util/integral_compression.h"
 
 template <typename T>
 class Column : public ColumnBase {
@@ -22,6 +24,16 @@ public:
     static ColPtr FromBytes(const char *src, ui64 num_rows) {
         std::vector<T> result(num_rows);
         std::memcpy(result.data(), src, num_rows * sizeof(T));
+        return std::make_shared<Column<T>>(std::move(result));
+    }
+
+    static ColPtr FromCompressedBytes(const char *src, ui64 byte_size,
+                                      ui64 num_rows) {
+        static_assert(std::is_integral_v<T>);
+        std::vector<T> result =
+            isq_compress::DeserializeIntegralVector<T>(src, byte_size);
+        ASSERT_WITH_MESSAGE(result.size() == num_rows,
+                            "Wrong decompressed row count");
         return std::make_shared<Column<T>>(std::move(result));
     }
 

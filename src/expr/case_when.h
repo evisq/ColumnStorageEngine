@@ -19,6 +19,9 @@ public:
         std::vector<i32> case_num(n, -1);
         for (size_t ind = 0; ind < cases_.size(); ++ind) {
             ColPtr bool_col = cases_[ind].first->Eval(batch);
+            ASSERT_WITH_MESSAGE(
+                bool_col->Size() == n,
+                "CASE WHEN condition size does not match row count");
             const Column<ui8>* mask =
                 static_cast<const Column<ui8>*>(bool_col.get());
             for (ui64 i = 0; i < n; ++i) {
@@ -30,6 +33,12 @@ public:
         std::vector<ColPtr> val_cols(cases_.size());
         for (size_t i = 0; i < cases_.size(); ++i) {
             val_cols[i] = cases_[i].second->Eval(batch);
+            ASSERT_WITH_MESSAGE(
+                val_cols[i]->Size() == n,
+                "CASE WHEN value size does not match row count");
+            ASSERT_WITH_MESSAGE(
+                i == 0 || val_cols[i]->GetType() == val_cols[0]->GetType(),
+                "CASE WHEN value types do not match");
         }
         switch (val_cols[0]->GetType()) {
             case ColType::kInt8: {

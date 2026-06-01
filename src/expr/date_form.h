@@ -46,6 +46,8 @@ public:
 
     ColPtr Eval(const Batch& batch) const override {
         ColPtr col = col_expr_->Eval(batch);
+        ASSERT_WITH_MESSAGE(col->GetType() == ColType::kDatetime,
+                            "Date format expects a datetime column");
         const Column<IsqDatetime>* col_date =
             static_cast<const Column<IsqDatetime>*>(col.get());
 

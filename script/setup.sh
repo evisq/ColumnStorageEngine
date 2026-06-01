@@ -6,4 +6,5 @@ apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
     ca-certificates \
-    libboost-dev
+    libboost-dev \
+    libgtest-dev

@@ -15,9 +15,9 @@
 #include "expr/expr.h"
 #include "op-wrapper/op.h"
 
-namespace query {
+class IsqReader;
 
-using AggrPtr = std::shared_ptr<Aggr>;
+namespace query {
 
 struct SortKey {
     ui64 col_idx;
@@ -40,7 +40,6 @@ struct QuerySpec {
     std::vector<AggrPtr> aggrs;
     std::vector<ExprPtr> aggr_exprs;
     ui64 group_limit = ULLONG_MAX;
-    ui64 group_offset = 0;
 
     ExprPtr post_filter;
     std::vector<SortKey> order_by;
@@ -106,6 +105,6 @@ AggrPtr Max() {
     return std::make_shared<AggrMax<T>>();
 }
 
-OpPtr BuildPlan(const std::string& isq_path, QuerySpec spec);
+OpPtr BuildPlan(IsqReader reader, QuerySpec spec);
 
 }

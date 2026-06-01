@@ -27,9 +27,7 @@ public:
         }
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrMin<T>>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrMin<T>>(); }
 
     ColPtr Result() override {
         return std::make_shared<Column<T>>(std::vector<T>{min_});
@@ -61,9 +59,7 @@ public:
         }
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrMax<T>>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrMax<T>>(); }
 
     ColPtr Result() override {
         return std::make_shared<Column<T>>(std::vector<T>{max_});
@@ -99,9 +95,7 @@ public:
         }
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrMinString>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrMinString>(); }
 
     ColPtr Result() override {
         std::vector<char> data(min_.begin(), min_.end());
@@ -140,9 +134,7 @@ public:
         }
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrMaxString>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrMaxString>(); }
 
     ColPtr Result() override {
         std::vector<char> data(max_.begin(), max_.end());

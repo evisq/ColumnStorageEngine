@@ -1,3 +1,6 @@
+#pragma once
+
+#include <limits>
 #include <type_traits>
 
 #include "column/column_string.h"
@@ -9,6 +12,10 @@ struct ArithmOp {
         if constexpr (!std::is_arithmetic_v<T>) {
             SEND_MESSAGE("Date/Datetime arithmetic operation is not supported");
         } else {
+            ASSERT_WITH_MESSAGE(right->GetType() == left.GetType(),
+                                "Arithmetic column types do not match");
+            ASSERT_WITH_MESSAGE(right->Size() == left.Size(),
+                                "Arithmetic column sizes do not match");
             const Column<T>* r = static_cast<const Column<T>*>(right.get());
             std::vector<i64> result(left.Size());
             for (ui64 i = 0; i < left.Size(); ++i) {
@@ -16,15 +23,25 @@ struct ArithmOp {
                 i64 ri = static_cast<i64>(r->At(i));
                 switch (op) {
                     case kOp::kAdd:
-                        result[i] = li + ri;
+                        ASSERT_WITH_MESSAGE(
+                            !__builtin_add_overflow(li, ri, &result[i]),
+                            "Integer addition overflow");
                         break;
                     case kOp::kSub:
-                        result[i] = li - ri;
+                        ASSERT_WITH_MESSAGE(
+                            !__builtin_sub_overflow(li, ri, &result[i]),
+                            "Integer subtraction overflow");
                         break;
                     case kOp::kMul:
-                        result[i] = li * ri;
+                        ASSERT_WITH_MESSAGE(
+                            !__builtin_mul_overflow(li, ri, &result[i]),
+                            "Integer multiplication overflow");
                         break;
                     case kOp::kDiv:
+                        ASSERT_WITH_MESSAGE(ri != 0, "Division by zero");
+                        ASSERT_WITH_MESSAGE(
+                            li != std::numeric_limits<i64>::min() || ri != -1,
+                            "Integer division overflow");
                         result[i] = li / ri;
                         break;
                     default:

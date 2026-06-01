@@ -22,7 +22,7 @@ public:
         seen_.insert(static_cast<const Column<T>*>(col.get())->At(row));
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
+    AggrPtr Clone() const override {
         return std::make_shared<AggrCountDistinct<T>>();
     }
 
@@ -52,7 +52,7 @@ public:
         seen_.emplace(sv);
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
+    AggrPtr Clone() const override {
         return std::make_shared<AggrCountDistinctString>();
     }
 

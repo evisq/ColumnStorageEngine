@@ -16,9 +16,7 @@ public:
         sum_ += static_cast<const Column<T>*>(col.get())->At(row);
     }
 
-    std::shared_ptr<Aggr> Clone() const override {
-        return std::make_shared<AggrSum<T>>();
-    }
+    AggrPtr Clone() const override { return std::make_shared<AggrSum<T>>(); }
 
     ColPtr Result() override {
         return std::make_shared<Column<i64>>(

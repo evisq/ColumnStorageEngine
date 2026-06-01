@@ -122,10 +122,11 @@ static std::vector<OrderByOp::SortKey> ToOrderKeys(std::vector<SortKey> keys) {
     return result;
 }
 
-OpPtr BuildPlan(const std::string& isq_path, QuerySpec spec) {
-    OpPtr op = spec.scan_all ? std::make_shared<ScanOp>(isq_path)
-                             : std::make_shared<ScanOp>(
-                                   isq_path, std::move(spec.scan_cols));
+OpPtr BuildPlan(IsqReader reader, QuerySpec spec) {
+    if (!spec.scan_all) {
+        reader.SelectColumns(std::move(spec.scan_cols));
+    }
+    OpPtr op = std::make_shared<ScanOp>(std::move(reader));
 
     if (spec.filter) {
         op = std::make_shared<FilterOp>(std::move(op), std::move(spec.filter));
@@ -143,7 +144,7 @@ OpPtr BuildPlan(const std::string& isq_path, QuerySpec spec) {
             op = std::make_shared<GroupByOp>(
                 std::move(op), std::move(spec.group_exprs),
                 std::move(spec.aggrs), std::move(spec.aggr_exprs),
-                spec.group_limit, spec.group_offset);
+                spec.group_limit);
             break;
     }
 

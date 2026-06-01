@@ -1,5 +1,87 @@
 #include "reader/serialize.h"
 
+#include <bit>
+#include <boost/unordered/unordered_flat_map.hpp>
+#include <limits>
+
+#include "util/bitpack.h"
+
+namespace {
+
+template <typename T>
+void AppendPod(std::vector<char> &out, const T &value) {
+    const char *data = reinterpret_cast<const char *>(&value);
+    out.insert(out.end(), data, data + sizeof(value));
+}
+
+void AppendBytes(std::vector<char> &out, const char *data, size_t size) {
+    out.insert(out.end(), data, data + size);
+}
+
+std::vector<char> SerializeStringsRaw(const VString &vals) {
+    ASSERT_WITH_MESSAGE(vals.size() <= std::numeric_limits<ui32>::max(),
+                        "Too many string values");
+
+    std::vector<char> result;
+    AppendPod(result, ui8{0});
+    AppendPod(result, static_cast<ui32>(vals.size()));
+    for (const std::string &value : vals) {
+        ASSERT_WITH_MESSAGE(value.size() <= std::numeric_limits<ui32>::max(),
+                            "String value is too large");
+        AppendPod(result, static_cast<ui32>(value.size()));
+        AppendBytes(result, value.data(), value.size());
+    }
+    return result;
+}
+
+std::vector<char> SerializeStringsDict(const VString &vals) {
+    static constexpr ui64 kMaxDictSize = 8192;
+    if (vals.empty()) {
+        return {};
+    }
+
+    boost::unordered_flat_map<std::string, ui32> dict_index;
+    std::vector<std::string> dict_values;
+    std::vector<ui32> indices;
+    indices.reserve(vals.size());
+    for (const std::string &value : vals) {
+        auto [it, inserted] =
+            dict_index.emplace(value, static_cast<ui32>(dict_values.size()));
+        if (inserted) {
+            dict_values.push_back(value);
+            if (dict_values.size() > kMaxDictSize) {
+                return {};
+            }
+        }
+        indices.push_back(it->second);
+    }
+
+    std::vector<char> result;
+    AppendPod(result, ui8{1});
+    AppendPod(result, static_cast<ui32>(dict_values.size()));
+    for (const std::string &value : dict_values) {
+        ASSERT_WITH_MESSAGE(value.size() <= std::numeric_limits<ui32>::max(),
+                            "String value is too large");
+        AppendPod(result, static_cast<ui32>(value.size()));
+        AppendBytes(result, value.data(), value.size());
+    }
+
+    const ui8 bits = std::bit_width(static_cast<ui32>(dict_values.size() - 1));
+    AppendPod(result, bits);
+    std::vector<char> packed = isq_compress::BitPackUnsigned(indices, bits);
+    result.insert(result.end(), packed.begin(), packed.end());
+    return result;
+}
+
+std::vector<char> SerializeStringsCompressed(const VString &vals) {
+    std::vector<char> raw = SerializeStringsRaw(vals);
+    std::vector<char> dict = SerializeStringsDict(vals);
+    return !dict.empty() && dict.size() < raw.size() ? std::move(dict)
+                                                     : std::move(raw);
+}
+
+}
+
 std::vector<char> SerializeColumn(const VString &vals, ColType type) {
     const size_t n = vals.size();
     switch (type) {
@@ -49,23 +131,8 @@ std::vector<char> SerializeColumn(const VString &vals, ColType type) {
             }
             return out;
         }
-        case ColType::kString: {
-            std::vector<char> chars;
-            std::vector<ui64> offsets(n + 1);
-            for (size_t i = 0; i < n; i++) {
-                offsets[i] = chars.size();
-                chars.insert(chars.end(), vals[i].begin(), vals[i].end());
-            }
-            offsets[n] = chars.size();
-            std::vector<char> out;
-            out.reserve(chars.size() + (n + 1) * sizeof(ui64));
-            out.insert(out.end(), chars.begin(), chars.end());
-            const char *offsets_char =
-                reinterpret_cast<const char *>(offsets.data());
-            out.insert(out.end(), offsets_char,
-                       offsets_char + (n + 1) * sizeof(ui64));
-            return out;
-        }
+        case ColType::kString:
+            return SerializeStringsCompressed(vals);
     }
     return {};
 }
