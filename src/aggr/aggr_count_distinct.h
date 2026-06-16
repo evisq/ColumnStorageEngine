@@ -22,6 +22,15 @@ public:
         seen_.insert(static_cast<const Column<T>*>(col.get())->At(row));
     }
 
+    void ResizeGroups(ui64 group_count) override {
+        group_seen_.resize(group_count);
+    }
+
+    void UpdateRowGrouped(const ColPtr& col, ui64 row, ui64 group_id) override {
+        group_seen_[group_id].insert(
+            static_cast<const Column<T>*>(col.get())->At(row));
+    }
+
     AggrPtr Clone() const override {
         return std::make_shared<AggrCountDistinct<T>>();
     }
@@ -31,8 +40,18 @@ public:
             std::vector<i64>{static_cast<i64>(seen_.size())});
     }
 
+    ColPtr GroupedResult(ui64 group_count) override {
+        std::vector<i64> result(group_count);
+        for (ui64 i = 0; i < group_count; ++i) {
+            result[i] = static_cast<i64>(group_seen_[i].size());
+        }
+        group_seen_.clear();
+        return std::make_shared<Column<i64>>(std::move(result));
+    }
+
 private:
     std::unordered_set<T> seen_;
+    std::vector<std::unordered_set<T>> group_seen_;
 };
 
 class AggrCountDistinctString : public Aggr {
@@ -52,6 +71,16 @@ public:
         seen_.emplace(sv);
     }
 
+    void ResizeGroups(ui64 group_count) override {
+        group_seen_.resize(group_count);
+    }
+
+    void UpdateRowGrouped(const ColPtr& col, ui64 row, ui64 group_id) override {
+        std::string_view sv =
+            static_cast<const ColumnString*>(col.get())->At(row);
+        group_seen_[group_id].emplace(sv);
+    }
+
     AggrPtr Clone() const override {
         return std::make_shared<AggrCountDistinctString>();
     }
@@ -61,6 +90,16 @@ public:
             std::vector<i64>{static_cast<i64>(seen_.size())});
     }
 
+    ColPtr GroupedResult(ui64 group_count) override {
+        std::vector<i64> result(group_count);
+        for (ui64 i = 0; i < group_count; ++i) {
+            result[i] = static_cast<i64>(group_seen_[i].size());
+        }
+        group_seen_.clear();
+        return std::make_shared<Column<i64>>(std::move(result));
+    }
+
 private:
     std::unordered_set<std::string> seen_;
+    std::vector<std::unordered_set<std::string>> group_seen_;
 };

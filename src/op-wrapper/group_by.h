@@ -2,16 +2,17 @@
 
 #include <boost/unordered/unordered_flat_map.hpp>
 #include <climits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "aggr/aggr.h"
-#include "column/col_ops.h"
 #include "column/column_int_dt.h"
 #include "column/column_string.h"
 #include "expr/expr.h"
 #include "op-wrapper/op.h"
+#include "util/assert.h"
 
 class GroupByOp : public Op {
 public:
@@ -31,11 +32,16 @@ public:
             Batch batch = op_->Next();
             const std::vector<ui8>& mask = batch.GetMask();
 
-            std::vector<ColPtr> key_cols, agg_cols;
-            for (ExprPtr& e : key_exprs_) key_cols.push_back(e->Eval(batch));
-            for (ExprPtr& e : agg_exprs_) agg_cols.push_back(e->Eval(batch));
-            if (key_col_protos_.empty()) {
-                key_col_protos_ = key_cols;
+            std::vector<ColPtr> key_cols(key_exprs_.size());
+            std::vector<ColPtr> agg_cols(agg_exprs_.size());
+            for (ui64 i = 0; i < key_exprs_.size(); ++i) {
+                key_cols[i] = key_exprs_[i]->Eval(batch);
+            }
+            for (ui64 i = 0; i < agg_exprs_.size(); ++i) {
+                agg_cols[i] = agg_exprs_[i]->Eval(batch);
+            }
+            if (!key_columns_initialized_) {
+                InitializeKeyResultColumns(key_cols);
             }
 
             std::string key;
@@ -45,20 +51,25 @@ public:
                 for (const ColPtr& kc : key_cols) {
                     AppendKeyCell(key, kc, row);
                 }
-                auto it = groups_.find(key);
-                if (it == groups_.end()) {
-                    if (limit_ != ULLONG_MAX && groups_.size() >= limit_)
+                auto it = group_ids_.find(key);
+                ui64 group_id = 0;
+                if (it == group_ids_.end()) {
+                    if (limit_ != ULLONG_MAX && group_count_ >= limit_)
                         continue;
-                    auto [new_it, _] = groups_.emplace(key, Group{});
+                    group_id = group_count_;
+                    auto [new_it, _] = group_ids_.emplace(key, group_id);
                     it = new_it;
-                    it->second.keys.reserve(key_cols.size());
-                    for (const ColPtr& kc : key_cols)
-                        it->second.keys.push_back(ColOps::SliceRow(kc, row));
-                    for (AggrPtr& p : aggr_protos_)
-                        it->second.aggrs.push_back(p->Clone());
+                    ++group_count_;
+                    AppendKeyResultRow(key_cols, row);
+                    for (AggrPtr& p : aggr_protos_) {
+                        p->ResizeGroups(group_count_);
+                    }
+                } else {
+                    group_id = it->second;
                 }
                 for (ui64 i = 0; i < agg_cols.size(); ++i) {
-                    it->second.aggrs[i]->UpdateRow(agg_cols[i], row);
+                    aggr_protos_[i]->UpdateRowGrouped(agg_cols[i], row,
+                                                      group_id);
                 }
             }
         }
@@ -112,46 +123,101 @@ private:
         }
     }
 
-    struct Group {
-        std::vector<ColPtr> keys;
-        std::vector<AggrPtr> aggrs;
+    class KeyColumnBuilder {
+    public:
+        virtual ~KeyColumnBuilder() = default;
+        virtual void AppendFrom(const ColPtr& col, ui64 row) = 0;
+        virtual ColPtr Build() = 0;
     };
 
-    Batch BuildResult() {
-        const ui64 count = groups_.size();
-        std::vector<std::vector<ColPtr>> keys;
-        std::vector<std::vector<ColPtr>> aggrs;
-        keys.reserve(count);
-        aggrs.reserve(count);
-        for (const auto& [_, group] : groups_) {
-            keys.push_back(group.keys);
-            std::vector<ColPtr> row;
-            row.reserve(group.aggrs.size());
-            for (const AggrPtr& aggr : group.aggrs)
-                row.push_back(aggr->Result());
-            aggrs.push_back(std::move(row));
+    template <typename T>
+    class TypedKeyColumnBuilder : public KeyColumnBuilder {
+    public:
+        void AppendFrom(const ColPtr& col, ui64 row) override {
+            values_.push_back(
+                static_cast<const Column<T>*>(col.get())->At(row));
         }
-        std::vector<ColPtr> result_cols;
-        result_cols.reserve(key_exprs_.size() + aggr_protos_.size());
-        for (ui64 i = 0; i < key_exprs_.size(); ++i) {
-            if (count == 0) {
-                if (i < key_col_protos_.size()) {
-                    result_cols.push_back(
-                        ColOps::EmptyLike(key_col_protos_[i]));
-                }
-            } else {
-                result_cols.push_back(ColOps::ConcatCol(keys, i, 0, count));
-            }
+
+        ColPtr Build() override {
+            return std::make_shared<Column<T>>(std::move(values_));
+        }
+
+    private:
+        std::vector<T> values_;
+    };
+
+    class StringKeyColumnBuilder : public KeyColumnBuilder {
+    public:
+        StringKeyColumnBuilder() : offsets_{0} {}
+
+        void AppendFrom(const ColPtr& col, ui64 row) override {
+            std::string_view sv =
+                static_cast<const ColumnString*>(col.get())->At(row);
+            data_.insert(data_.end(), sv.begin(), sv.end());
+            offsets_.push_back(data_.size());
+        }
+
+        ColPtr Build() override {
+            return std::make_shared<ColumnString>(std::move(data_),
+                                                  std::move(offsets_));
+        }
+
+    private:
+        std::vector<char> data_;
+        std::vector<ui64> offsets_;
+    };
+
+    static std::unique_ptr<KeyColumnBuilder> MakeKeyColumnBuilder(
+        ColType type) {
+        switch (type) {
+            case ColType::kInt8:
+                return std::make_unique<TypedKeyColumnBuilder<i8>>();
+            case ColType::kInt16:
+                return std::make_unique<TypedKeyColumnBuilder<i16>>();
+            case ColType::kInt32:
+                return std::make_unique<TypedKeyColumnBuilder<i32>>();
+            case ColType::kInt64:
+                return std::make_unique<TypedKeyColumnBuilder<i64>>();
+            case ColType::kDate:
+                return std::make_unique<TypedKeyColumnBuilder<IsqDate>>();
+            case ColType::kDatetime:
+                return std::make_unique<TypedKeyColumnBuilder<IsqDatetime>>();
+            case ColType::kString:
+                return std::make_unique<StringKeyColumnBuilder>();
+        }
+        return nullptr;
+    }
+
+    void InitializeKeyResultColumns(const std::vector<ColPtr>& key_cols) {
+        key_result_cols_.resize(key_cols.size());
+        for (ui64 i = 0; i < key_cols.size(); ++i) {
+            key_result_cols_[i] = MakeKeyColumnBuilder(key_cols[i]->GetType());
+        }
+        key_columns_initialized_ = true;
+    }
+
+    void AppendKeyResultRow(const std::vector<ColPtr>& key_cols, ui64 row) {
+        ASSERT_WITH_MESSAGE(key_cols.size() == key_result_cols_.size(),
+                            "Group key column count changed");
+        for (ui64 i = 0; i < key_cols.size(); ++i) {
+            key_result_cols_[i]->AppendFrom(key_cols[i], row);
+        }
+    }
+
+    Batch BuildResult() {
+        std::vector<ColPtr> result_cols(key_result_cols_.size() +
+                                        aggr_protos_.size());
+        for (ui64 i = 0; i < key_result_cols_.size(); ++i) {
+            result_cols[i] = key_result_cols_[i]->Build();
         }
         for (ui64 i = 0; i < aggr_protos_.size(); ++i) {
-            if (count == 0) {
-                result_cols.push_back(
-                    ColOps::EmptyLike(aggr_protos_[i]->Result()));
-            } else {
-                result_cols.push_back(ColOps::ConcatCol(aggrs, i, 0, count));
-            }
+            result_cols[key_result_cols_.size() + i] =
+                aggr_protos_[i]->GroupedResult(group_count_);
         }
-        return Batch(std::move(result_cols), count);
+        Batch result(std::move(result_cols), group_count_);
+        group_ids_.clear();
+        key_result_cols_.clear();
+        return result;
     }
 
     OpPtr op_;
@@ -159,7 +225,9 @@ private:
     std::vector<AggrPtr> aggr_protos_;
     std::vector<ExprPtr> agg_exprs_;
     ui64 limit_;
-    boost::unordered_flat_map<std::string, Group> groups_;
-    std::vector<ColPtr> key_col_protos_;
+    boost::unordered_flat_map<std::string, ui64> group_ids_;
+    std::vector<std::unique_ptr<KeyColumnBuilder>> key_result_cols_;
+    ui64 group_count_ = 0;
+    bool key_columns_initialized_ = false;
     bool done_ = false;
 };

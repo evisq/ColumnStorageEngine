@@ -5,7 +5,11 @@
 #include <string>
 #include <vector>
 
+#include "aggr/aggr_avg.h"
 #include "aggr/aggr_count.h"
+#include "aggr/aggr_count_distinct.h"
+#include "aggr/aggr_minmax.h"
+#include "aggr/aggr_sum.h"
 #include "expr/bin_expr.h"
 #include "expr/expr.h"
 #include "op-wrapper/filter.h"
@@ -78,6 +82,62 @@ TEST(GroupByOp, AggregatesGroupsWithoutAssumingOrder) {
         static_cast<const Column<i64> *>(result[1].get())->At(i);
   }
   EXPECT_EQ(groups, (std::map<std::string, i64>{{"a", 1}, {"b", 2}}));
+}
+
+TEST(GroupByOp, AggregatesMultipleGroupedStates) {
+  Batch batch({MakeCol<i32>({1, 1, 2, 2, 2}),
+               MakeStrings({"x", "x", "y", "y", "z"}),
+               MakeCol<i32>({10, 20, 5, 7, 5})},
+              5);
+  GroupByOp op(std::make_shared<VectorOp>(std::vector<Batch>{std::move(batch)}),
+               {std::make_shared<GetCol>(0)},
+               {std::make_shared<AggrCount>(), std::make_shared<AggrSum<i32>>(),
+                std::make_shared<AggrAvg<i32>>(),
+                std::make_shared<AggrMin<i32>>(),
+                std::make_shared<AggrMax<i32>>(),
+                std::make_shared<AggrCountDistinctString>()},
+               {std::make_shared<GetCol>(2), std::make_shared<GetCol>(2),
+                std::make_shared<GetCol>(2), std::make_shared<GetCol>(2),
+                std::make_shared<GetCol>(2), std::make_shared<GetCol>(1)});
+
+  Batch result = op.Next();
+  ASSERT_EQ(result.CntRows(), 2);
+  std::map<i32, std::vector<i64>> groups;
+  for (ui64 i = 0; i < result.CntRows(); ++i) {
+    groups[static_cast<const Column<i32> *>(result[0].get())->At(i)] = {
+        static_cast<const Column<i64> *>(result[1].get())->At(i),
+        static_cast<const Column<i64> *>(result[2].get())->At(i),
+        static_cast<const Column<i64> *>(result[3].get())->At(i),
+        static_cast<const Column<i32> *>(result[4].get())->At(i),
+        static_cast<const Column<i32> *>(result[5].get())->At(i),
+        static_cast<const Column<i64> *>(result[6].get())->At(i)};
+  }
+  EXPECT_EQ(groups[1], (std::vector<i64>{2, 30, 15, 10, 20, 1}));
+  EXPECT_EQ(groups[2], (std::vector<i64>{3, 17, 5, 5, 7, 2}));
+}
+
+TEST(GroupByOp, HandlesManyUniqueGroups) {
+  constexpr ui64 kGroups = 10000;
+  std::vector<i64> keys(kGroups);
+  std::vector<i32> values(kGroups);
+  for (ui64 i = 0; i < kGroups; ++i) {
+    keys[i] = static_cast<i64>(i);
+    values[i] = 1;
+  }
+
+  Batch batch({MakeCol<i64>(std::move(keys)), MakeCol<i32>(std::move(values))},
+              kGroups);
+  GroupByOp op(std::make_shared<VectorOp>(std::vector<Batch>{std::move(batch)}),
+               {std::make_shared<GetCol>(0)}, {std::make_shared<AggrCount>()},
+               {std::make_shared<GetCol>(1)});
+
+  Batch result = op.Next();
+  ASSERT_EQ(result.CntRows(), kGroups);
+  EXPECT_EQ(ColValues<i64>(result[0]).front(), 0);
+  EXPECT_EQ(ColValues<i64>(result[0]).back(), static_cast<i64>(kGroups - 1));
+  for (i64 count : ColValues<i64>(result[1])) {
+    EXPECT_EQ(count, 1);
+  }
 }
 
 TEST(GroupByOp, AppliesEarlyGroupLimit) {
